@@ -425,6 +425,24 @@
             <span>Battery Usage: -- %</span>
           </div>
         </div>
+
+        <div class="card" style="margin-top:14px;">
+          <div class="card-title">
+            <span>Manual Override Control (D-Pad)</span>
+            <span id="drive-mode-pill" class="pill mono">AUTO</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px;">
+            <div></div>
+            <button type="button" onclick="sendManualCmd(180, 180)">▲ Forward</button>
+            <div></div>
+            <button type="button" onclick="sendManualCmd(-150, 150)">◄ Left</button>
+            <button type="button" class="danger" onclick="sendManualCmd(0, 0)">■ Stop</button>
+            <button type="button" onclick="sendManualCmd(150, -150)">► Right</button>
+            <button type="button" class="warn" onclick="sendCommand({ command: 'scoop_test', scoop_test: true })">Scoop</button>
+            <button type="button" onclick="sendManualCmd(-160, -160)">▼ Reverse</button>
+            <button type="button" onclick="sendCommand({ mode: 'AUTO', left_pwm: 0, right_pwm: 0 })">Resume Auto</button>
+          </div>
+        </div>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:14px;">
@@ -566,6 +584,9 @@
       }
     });
 
+    function sendManualCmd(leftPwm, rightPwm) {
+      sendCommand({ mode: "MANUAL", left_pwm: leftPwm, right_pwm: rightPwm });
+    }
     async function sendCommand(body) {
       const res = await fetch("/api/commands", {
         method: "POST",
@@ -779,6 +800,8 @@
       else if (map.hasLayer(targetMarker)) map.removeLayer(targetMarker);
 
       document.getElementById("mission-status-label").textContent = `Mission: ${s.mission_status || "IDLE"}`;
+      const modePill = document.getElementById("drive-mode-pill");
+      if (modePill) modePill.textContent = s.mode || "AUTO";
       const m = s.mission_metrics;
       if (m) {
         document.getElementById("planner-metrics").innerHTML =

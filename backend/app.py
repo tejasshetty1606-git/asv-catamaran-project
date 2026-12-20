@@ -99,6 +99,9 @@ def _create_initial_state() -> Dict[str, Any]:
         "mission_metrics": None,
         "geofence_breach": False,
         "steer_back_target": None,
+        "mode": "AUTO",
+        "left_pwm": 0,
+        "right_pwm": 0,
         "home_waypoint": list(DEFAULT_HOME),
         "geofence": _build_geofence(DEFAULT_HOME[0], DEFAULT_HOME[1]),
         "trail": [[DEFAULT_HOME[0], DEFAULT_HOME[1]]],
@@ -167,6 +170,9 @@ class TelemetryPayload(BaseModel):
 class CommandPayload(BaseModel):
     command: Optional[str] = None
     action: Optional[str] = None
+    mode: Optional[str] = None
+    left_pwm: Optional[int] = None
+    right_pwm: Optional[int] = None
     rth: Optional[bool] = None
     scoop_test: Optional[bool] = None
     waypoint: Optional[List[float]] = None
@@ -541,9 +547,13 @@ async def ingest_esp32(payload: Esp32Payload) -> Dict[str, Any]:
     await manager.broadcast(snapshot)
     return {
         "status": "ok",
-        "rth_triggered": asv_state["rth_triggered"],
+        "mode": asv_state["mode"],
+        "left_pwm": asv_state["left_pwm"],
+        "right_pwm": asv_state["right_pwm"],
         "scoop_trigger": asv_state["scoop_trigger"],
-        "target_waypoint": asv_state["target_waypoint"],
+        "rth_command": bool(asv_state["rth_triggered"]),
+        "rth_triggered": asv_state["rth_triggered"],
+        "target_waypoint": asv_state.get("target_waypoint"),
         "home_waypoint": asv_state["home_waypoint"],
         "state": snapshot,
     }
@@ -620,7 +630,7 @@ async def ingest_telemetry(payload: TelemetryPayload) -> Dict[str, Any]:
             "reason": "demo_sim_active",
             "demo_sim_active": True,
             "waypoints": asv_state["waypoints"],
-            "active_waypoint_index": asv_state["active_waypoint_index"],
+            "active_waypoint_index": asv_state["active_waypoin  t_index"],
             "target_waypoint": asv_state["target_waypoint"],
             "mission_status": asv_state["mission_status"],
             "steer_back_target": asv_state["steer_back_target"],
@@ -768,7 +778,9 @@ async def get_commands() -> Dict[str, Any]:
 async def handle_command(payload: CommandPayload) -> Dict[str, Any]:
     cmd = (payload.command or payload.action or "").strip().lower()
     if not cmd:
-        if payload.demo_sim is not None:
+        if payload.mode:
+            cmd = payload.mode.strip().lower()
+        elif payload.demo_sim is not None:
             cmd = "demo_sim"
         elif payload.rth is not None:
             cmd = "rth"
@@ -779,7 +791,20 @@ async def handle_command(payload: CommandPayload) -> Dict[str, Any]:
         elif payload.reset:
             cmd = "reset"
 
-    if cmd == "demo_sim":
+    if cmd == "manual" or (payload.mode and payload.mode.upper() == "MANUAL"):
+        l_pwm = max(-255, min(255, int(payload.left_pwm or 0)))
+        r_pwm = max(-255, min(255, int(payload.right_pwm or 0)))
+        asv_state["mode"] = "MANUAL"
+        asv_state["left_pwm"] = l_pwm
+        asv_state["right_pwm"] = r_pwm
+        _recompute_derived_metrics(requested_fsm_state="MANUAL OVERRIDE")
+        asv_state["fsm_state"] = "MANUAL OVERRIDE"
+    elif cmd == "auto" or (payload.mode and payload.mode.upper() == "AUTO"):
+        asv_state["mode"] = "AUTO"
+        asv_state["left_pwm"] = 0
+        asv_state["right_pwm"] = 0
+        _recompute_derived_metrics(requested_fsm_state="STATE 1: WAYPOINT PATROL")
+    elif cmd == "demo_sim":
         active = bool(payload.demo_sim) if payload.demo_sim is not None else bool(payload.value)
         asv_state["demo_sim_active"] = active
         asv_state["demo_sim_last_ts"] = time.time() if active else 0.0
@@ -789,10 +814,16 @@ async def handle_command(payload: CommandPayload) -> Dict[str, Any]:
         elif isinstance(payload.value, bool):
             asv_state["manual_rth"] = payload.value
         else:
-            asv_state["manual_rth"] = not asv_state["manual_rth"]
+            asv_state["manual_rth"] = True
+        asv_state["mode"] = "AUTO"
+        asv_state["left_pwm"] = 0
+        asv_state["right_pwm"] = 0
         _recompute_derived_metrics(
             requested_fsm_state="STATE 1: WAYPOINT PATROL" if not asv_state["manual_rth"] else None
         )
+        if asv_state["manual_rth"]:
+            asv_state["rth_triggered"] = True
+            asv_state["fsm_state"] = "STATE 4: RETURN-TO-HOME (RTH)"
     elif cmd == "scoop_test":
         asv_state["scoop_trigger"] = True
         asv_state["scoop_status"] = "SCOOPING (TEST)"
