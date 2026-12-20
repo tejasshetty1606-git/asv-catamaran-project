@@ -1,9 +1,0 @@
-0000000000000000000000000000000000000000 2ef97e91d53a5c08d75b501f8b8602065a688aff tejas <tejasshetty1606@gmail.com> 1797784937 +0530	commit (initial): v1: working dashboard and no-INA219 ESP32 setup
-2ef97e91d53a5c08d75b501f8b8602065a688aff 1883adc93d9775cd378ff6488b4cacee443a3a3c tejas <tejasshetty1606@gmail.com> 1797784945 +0530	commit: v1: working dashboard and no-INA219 ESP32 setup
-1883adc93d9775cd378ff6488b4cacee443a3a3c 0000000000000000000000000000000000000000 tejas <tejasshetty1606@gmail.com> 1797785008 +0530	Branch: renamed refs/heads/master to refs/heads/main
-0000000000000000000000000000000000000000 1883adc93d9775cd378ff6488b4cacee443a3a3c tejas <tejasshetty1606@gmail.com> 1797785008 +0530	Branch: renamed refs/heads/master to refs/heads/main
-1883adc93d9775cd378ff6488b4cacee443a3a3c 0000000000000000000000000000000000000000 tejas <tejasshetty1606@gmail.com> 1797785168 +0530	Branch: renamed refs/heads/main to refs/heads/main
-1883adc93d9775cd378ff6488b4cacee443a3a3c 1883adc93d9775cd378ff6488b4cacee443a3a3c tejas <tejasshetty1606@gmail.com> 1797785168 +0530	Branch: renamed refs/heads/main to refs/heads/main
-1883adc93d9775cd378ff6488b4cacee443a3a3c 0000000000000000000000000000000000000000 tejas <tejasshetty1606@gmail.com> 1797785197 +0530	Branch: renamed refs/heads/main to refs/heads/main
-1883adc93d9775cd378ff6488b4cacee443a3a3c 1883adc93d9775cd378ff6488b4cacee443a3a3c tejas <tejasshetty1606@gmail.com> 1797785197 +0530	Branch: renamed refs/heads/main to refs/heads/main
-1883adc93d9775cd378ff6488b4cacee443a3a3c 1883adc93d9775cd378ff6488b4cacee443a3a3c tejas <tejasshetty1606@gmail.com> 1797786525 +0530	checkout: moving from main to v2
