@@ -1,9 +1,0 @@
-﻿.venv/
-__pycache__/
-*.pt
-*.onnx
-*.tflite
-*.csv
-.env
-firmware/esp32_wifi_logger/secrets.h
-runs/
