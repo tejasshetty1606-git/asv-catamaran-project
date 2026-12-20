@@ -1,0 +1,139 @@
+from flask import Flask, render_template, jsonify, request, send_file
+import csv
+import os
+import time
+import math
+from datetime import datetime
+
+app = Flask(__name__)
+
+LOG_FILE = "asv_telemetry_log.csv"
+BATTERY_CAPACITY_WH = 60.0  # 12V 5000mAh Li-ion pack
+
+# Live ASV state (updated via POST /api/update or demo simulator)
+asv_state = {
+    "fsm_state": "STATE 1: WAYPOINT PATROL",
+    "lat": 12.9716,
+    "lon": 77.5946,
+    "voltage": 12.15,
+    "current": 3.02,
+    "power_w": 36.69,
+    "est_runtime_min": 75.0,
+    "dist_left_cm": 145,
+    "dist_right_cm": 162,
+    "bottles_collected": 0,
+    "wrappers_collected": 0,
+    "motor_jam_alert": False,
+    "rth_triggered": False,
+    "wifi_synced": True,
+    "last_updated": datetime.now().strftime("%H:%M:%S"),
+    "trail": [[12.9716, 77.5946]],
+    "geofence": [
+        [12.9714, 77.5944],
+        [12.9718, 77.5944],
+        [12.9718, 77.5949],
+        [12.9714, 77.5949]
+    ]
+}
+
+# Initialize local CSV fallback log
+if not os.path.exists(LOG_FILE):
+    with open(LOG_FILE, mode="w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow([
+            "timestamp", "fsm_state", "lat", "lon", "voltage_v",
+            "current_a", "power_w", "dist_l_cm", "dist_r_cm",
+            "bottles", "wrappers", "motor_jam", "rth_triggered"
+        ])
+
+
+def log_to_csv(data):
+    with open(LOG_FILE, mode="a", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow([
+            datetime.now().isoformat(timespec="seconds"),
+            data["fsm_state"], data["lat"], data["lon"],
+            data["voltage"], data["current"], data["power_w"],
+            data["dist_left_cm"], data["dist_right_cm"],
+            data["bottles_collected"], data["wrappers_collected"],
+            data["motor_jam_alert"], data["rth_triggered"]
+        ])
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/api/telemetry", methods=["GET"])
+def get_telemetry():
+    return jsonify(asv_state)
+
+
+@app.route("/api/update", methods=["POST"])
+def update_telemetry():
+    """
+    Endpoint for ESP32 / Raspberry Pi / Laptop YOLO script to push live data.
+    Example JSON:
+    {"voltage": 11.8, "current": 3.1, "dist_left_cm": 35, "dist_right_cm": 120,
+     "lat": 12.97165, "lon": 77.59462, "fsm_state": "STATE 2: VISUAL SERVOING"}
+    """
+    payload = request.get_json(force=True)
+    for key in [
+        "fsm_state", "lat", "lon", "voltage", "current",
+        "dist_left_cm", "dist_right_cm", "bottles_collected", "wrappers_collected"
+    ]:
+        if key in payload:
+            asv_state[key] = payload[key]
+
+    # Derived electrical & safety interlocks
+    v = float(asv_state["voltage"])
+    i = float(asv_state["current"])
+    p = round(v * i, 2)
+    asv_state["power_w"] = p
+
+    # Estimate remaining runtime (80% DoD usable energy = 48 Wh)
+    usable_pct = max(0.0, min(1.0, (v - 10.5) / (12.6 - 10.5)))
+    rem_wh = 48.0 * usable_pct
+    asv_state["est_runtime_min"] = round((rem_wh / p) * 60, 1) if p > 0.5 else 0.0
+
+    # Safety Interlocks: < 11.0V RTH and > 5.0A Motor Jam
+    asv_state["rth_triggered"] = v < 11.0
+    asv_state["motor_jam_alert"] = i > 5.0
+
+    if asv_state["rth_triggered"]:
+        asv_state["fsm_state"] = "STATE 4: RETURN-TO-HOME (LOW BATT)"
+    elif asv_state["dist_left_cm"] < 40 or asv_state["dist_right_cm"] < 40:
+        asv_state["fsm_state"] = "STATE 3: OBSTACLE AVOIDANCE"
+
+    asv_state["last_updated"] = datetime.now().strftime("%H:%M:%S")
+    asv_state["trail"].append([asv_state["lat"], asv_state["lon"]])
+    asv_state["trail"] = asv_state["trail"][-100:]  # Keep last 100 GPS points
+
+    log_to_csv(asv_state)
+    return jsonify({"status": "ok"})
+
+
+@app.route("/api/simulate", methods=["POST"])
+def simulate_step():
+    """Simulates one movement step for desk testing without hardware."""
+    t = time.time()
+    asv_state["lat"] = round(12.9716 + 0.00012 * math.sin(t / 10), 6)
+    asv_state["lon"] = round(77.5946 + 0.00015 * math.cos(t / 10), 6)
+    asv_state["voltage"] = round(max(10.8, asv_state["voltage"] - 0.01), 2)
+    asv_state["current"] = round(2.8 + 0.6 * abs(math.sin(t / 3)), 2)
+    asv_state["power_w"] = round(asv_state["voltage"] * asv_state["current"], 2)
+    asv_state["rth_triggered"] = asv_state["voltage"] < 11.0
+    asv_state["last_updated"] = datetime.now().strftime("%H:%M:%S")
+    asv_state["trail"].append([asv_state["lat"], asv_state["lon"]])
+    log_to_csv(asv_state)
+    return jsonify(asv_state)
+
+
+@app.route("/api/download-log", methods=["GET"])
+def download_log():
+    return send_file(LOG_FILE, as_attachment=True)
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000, debug=True)

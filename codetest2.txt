@@ -1,0 +1,228 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#include <ArduinoJson.h>
+#include <Wire.h>
+#include <Adafruit_INA219.h>
+
+// ==========================================
+// 1. WI-FI & WEB DASHBOARD CONFIG (EDIT THESE)
+// ==========================================
+const char* WIFI_SSID     = "unknown 16";
+const char* WIFI_PASSWORD = "12345678";
+const char* SERVER_BASE   = "https://asv.nivixsa.com";
+
+// ==========================================
+// 2. PIN MAPPING (PARTS 1–6 ONLY, NO HC-SR04)
+// ==========================================
+// L298N #1 — Propulsion Motors (Remove ENA & ENB jumpers)
+const int L_EN  = 25, L_IN1 = 26, L_IN2 = 27;
+const int R_EN  = 14, R_IN3 = 32, R_IN4 = 33;
+
+// L298N #2 — Geared Conveyor Motor (Remove ENA jumper)
+const int C_EN  = 18, C_IN1 = 19, C_IN2 = 23;
+
+// INA219 — Hardware I2C (SDA = 21, SCL = 22, VCC = 3.3V)
+Adafruit_INA219 ina219;
+bool hasINA = false;
+
+// Change to 2.0 ONLY if you added a parallel 0.1 ohm resistor across VIN+/VIN-
+const float SHUNT_MULTIPLIER = 1.0;
+
+// Safety thresholds
+const float LOW_BATT_V    = 11.0; // Triggers only when 12V battery is plugged in (> 2.0V)
+const float OVERCURRENT_A = 5.0;  // Reverse un-jam threshold
+
+// Timing & EMA smoothing
+unsigned long lastSyncMs = 0;
+const unsigned long SYNC_INTERVAL_MS = 1000;
+float smoothV = 0.00;
+float smoothA = 0.00;
+bool firstReadDone = false;
+
+// ==========================================
+// 3. MOTOR & CONVEYOR CONTROL HELPERS
+// ==========================================
+void setPropulsion(int leftSpeed, int rightSpeed) {
+  leftSpeed  = constrain(leftSpeed, -255, 255);
+  rightSpeed = constrain(rightSpeed, -255, 255);
+
+  digitalWrite(L_IN1, leftSpeed > 0 ? HIGH : LOW);
+  digitalWrite(L_IN2, leftSpeed < 0 ? HIGH : LOW);
+  analogWrite(L_EN, abs(leftSpeed));
+
+  digitalWrite(R_IN3, rightSpeed > 0 ? HIGH : LOW);
+  digitalWrite(R_IN4, rightSpeed < 0 ? HIGH : LOW);
+  analogWrite(R_EN, abs(rightSpeed));
+}
+
+void setConveyor(int speed) {
+  speed = constrain(speed, -255, 255);
+  digitalWrite(C_IN1, speed > 0 ? HIGH : LOW);
+  digitalWrite(C_IN2, speed < 0 ? HIGH : LOW);
+  analogWrite(C_EN, abs(speed));
+}
+
+void runConveyorHarvestCycle() {
+  Serial.println("[CONVEYOR] Forward harvest for 4 seconds...");
+  setConveyor(200);
+  delay(4000);
+  setConveyor(0);
+  Serial.println("[CONVEYOR] Harvest complete.");
+}
+
+void unjamMotors() {
+  Serial.println("[SAFETY] OVERCURRENT (> 5.0A) -> Reverse un-jamming!");
+  setPropulsion(0, 0);
+  setConveyor(0);
+  delay(200);
+  setPropulsion(-150, -150);
+  setConveyor(-180);
+  delay(1500);
+  setPropulsion(0, 0);
+  setConveyor(0);
+}
+
+// ==========================================
+// 4. WI-FI CONNECTION
+// ==========================================
+void connectWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.print("Connecting to 2.4 GHz Wi-Fi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\n[OK] ESP32 Connected! IP: " + WiFi.localIP().toString());
+}
+
+// ==========================================
+// 5. SETUP
+// ==========================================
+void setup() {
+  Serial.begin(115200);
+  delay(300);
+
+  // Configure L298N #1 (Propulsion)
+  pinMode(L_EN, OUTPUT); pinMode(L_IN1, OUTPUT); pinMode(L_IN2, OUTPUT);
+  pinMode(R_EN, OUTPUT); pinMode(R_IN3, OUTPUT); pinMode(R_IN4, OUTPUT);
+  setPropulsion(0, 0);
+
+  // Configure L298N #2 (Conveyor)
+  pinMode(C_EN, OUTPUT); pinMode(C_IN1, OUTPUT); pinMode(C_IN2, OUTPUT);
+  setConveyor(0);
+
+  // Configure INA219 (I2C)
+  Wire.begin(21, 22);
+  hasINA = ina219.begin();
+  if (hasINA) {
+    Serial.println("[OK] INA219 detected at 0x40.");
+  } else {
+    Serial.println("[WARN] INA219 not found! Check SDA(21), SCL(22), VCC(3.3V), GND.");
+  }
+
+  Serial.println("\n=== ASV ESP32 (Parts 1–6: /api/esp32 Fixed) ===");
+  connectWiFi();
+}
+
+// ==========================================
+// 6. MAIN LOOP
+// ==========================================
+void loop() {
+  if (WiFi.status() != WL_CONNECTED) {
+    setPropulsion(0, 0);
+    setConveyor(0);
+    connectWiFi();
+    return;
+  }
+
+  if (millis() - lastSyncMs >= SYNC_INTERVAL_MS) {
+    lastSyncMs = millis();
+
+    // 1. Read INA219 voltage & current
+    float rawV = hasINA ? ina219.getBusVoltage_V() : 0.0f;
+    float rawA = hasINA ? max(0.0f, (ina219.getCurrent_mA() / 1000.0f) * SHUNT_MULTIPLIER) : 0.0f;
+
+    if (!firstReadDone) {
+      smoothV = rawV;
+      smoothA = rawA;
+      firstReadDone = true;
+    } else {
+      smoothV = (0.25f * rawV) + (0.75f * smoothV);
+      smoothA = (0.25f * rawA) + (0.75f * smoothA);
+    }
+
+    float powerW = smoothV * smoothA;
+    bool battConnected = (hasINA && smoothV > 2.0f);
+
+    if (battConnected) {
+      Serial.printf("[PWR] Battery: %.2fV | %.2fA | %.2fW\n", smoothV, smoothA, powerW);
+    } else {
+      Serial.println("[PWR] USB-Only Mode (12V battery disconnected -> 0.00V)");
+    }
+
+    // 2. Safety checks (active only when 12V battery is plugged in)
+    if (battConnected && smoothA > OVERCURRENT_A) {
+      unjamMotors();
+    }
+    if (battConnected && smoothV < LOW_BATT_V) {
+      Serial.println("[SAFETY] LOW BATTERY (< 11.0V) -> Trigger RTH!");
+    }
+
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(4);
+    HTTPClient http;
+    http.setTimeout(4000);
+
+    // 3. Poll commands from Web Dashboard (/api/commands)
+    if (http.begin(client, String(SERVER_BASE) + "/api/commands")) {
+      int getCode = http.GET();
+      if (getCode == 200) {
+        JsonDocument cmdDoc;
+        if (!deserializeJson(cmdDoc, http.getString())) {
+          String mode  = cmdDoc["mode"] | "AUTO";
+          int leftPwm  = cmdDoc["left_pwm"]  | 0;
+          int rightPwm = cmdDoc["right_pwm"] | 0;
+          bool trigger = cmdDoc["scoop_trigger"] | false;
+
+          if (mode == "ESTOP") {
+            setPropulsion(0, 0);
+            setConveyor(0);
+            Serial.println("[ESTOP] All Motors Halted");
+          } else {
+            setPropulsion(leftPwm, rightPwm);
+            Serial.printf("[DRIVE] Mode: %s | L:%d R:%d\n",
+                          mode.c_str(), leftPwm, rightPwm);
+
+            if (trigger) {
+              setPropulsion(0, 0);
+              runConveyorHarvestCycle();
+            }
+          }
+        }
+      } else {
+        Serial.printf("[CMD] GET HTTP %d\n", getCode);
+      }
+      http.end();
+    }
+
+    // 4. Send telemetry to Web Dashboard (/api/esp32)
+    JsonDocument telDoc;
+    telDoc["voltage"]       = round(smoothV * 100.0) / 100.0;
+    telDoc["current"]       = round(smoothA * 100.0) / 100.0;
+    telDoc["dist_left_cm"]  = 200;
+    telDoc["dist_right_cm"] = 200;
+
+    String payload;
+    serializeJson(telDoc, payload);
+
+    if (http.begin(client, String(SERVER_BASE) + "/api/esp32")) {
+      http.addHeader("Content-Type", "application/json");
+      int code = http.POST(payload);
+      Serial.printf("[TEL] POST /api/esp32 HTTP %d | %s\n", code, payload.c_str());
+      http.end();
+    }
+  }
+}

@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASV Roboat Ground Station v3</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #131c2e;
+      --panel-2: #19243a;
+      --border: #263552;
+      --text: #e6edf7;
+      --muted: #93a4c3;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { font-size: 1.05rem; font-weight: 700; letter-spacing: 0.02em; }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--accent);
+    }
+    .badge.ok { color: var(--green); border-color: rgba(34,197,94,0.4); }
+    .badge.warn { color: var(--amber); border-color: rgba(245,158,11,0.4); }
+    .badge.err { color: var(--red); border-color: rgba(239,68,68,0.4); }
+    .header-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.15s ease;
+    }
+    button:hover { border-color: var(--accent); }
+    button.active { background: var(--accent); color: #06101c; border-color: var(--accent); }
+    button.warn { background: rgba(245,158,11,0.16); border-color: var(--amber); color: var(--amber); }
+    .alerts {
+      display: none;
+      gap: 8px;
+      padding: 8px 18px;
+      background: rgba(239, 68, 68, 0.14);
+      border-bottom: 1px solid rgba(239, 68, 68, 0.4);
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: #fecaca;
+    }
+    .alerts.visible { display: flex; flex-wrap: wrap; align-items: center; }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1.55fr 1fr;
+      gap: 14px;
+      padding: 14px 18px;
+    }
+    @media (max-width: 1080px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-title {
+      font-size: 0.85rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    #map {
+      width: 100%;
+      height: 520px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      z-index: 1;
+    }
+    .map-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .map-toolbar input {
+      width: 72px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 0.82rem;
+    }
+    .sidebar { display: flex; flex-direction: column; gap: 14px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .metric {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+    }
+    .metric .label { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+    .metric .val { font-size: 1.15rem; font-weight: 700; margin-top: 4px; }
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 64px);
+      gap: 8px;
+      justify-content: center;
+      margin: 4px auto;
+    }
+    .dpad button { height: 46px; font-size: 0.8rem; }
+    .waste-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .waste-item {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.82rem;
+    }
+    .muted { color: var(--muted); font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>ASV Roboat Ground Station v3</h1>
+      <span id="fsmBadge" class="badge">STATE 1: WAYPOINT PATROL</span>
+      <span id="espBadge" class="badge err">ESP32: OFFLINE</span>
+      <span id="phoneBadge" class="badge err">PHONE: OFFLINE</span>
+      <span id="wsBadge" class="badge warn">WS: CONNECTING</span>
+    </div>
+    <div class="header-controls">
+      <button id="btnAuto" class="active" onclick="setMode('AUTO')">AUTO</button>
+      <button id="btnManual" onclick="setMode('MANUAL')">MANUAL</button>
+      <button id="btnRth" class="warn" onclick="toggleRth()">RTH</button>
+      <button onclick="triggerScoop()">SCOOP</button>
+      <button onclick="simulateStep()">SIM STEP</button>
+      <button onclick="window.location.href='/api/download-log'">DOWNLOAD CSV</button>
+    </div>
+  </header>
+
+  <div id="alertBar" class="alerts"></div>
+
+  <main>
+    <section class="card">
+      <div class="card-title">
+        <span>Tactical Navigation &amp; Boustrophedon Planner</span>
+        <span id="missionInfo" class="muted">Mission: IDLE</span>
+      </div>
+      <div class="map-toolbar">
+        <button id="modeWaypoint" class="active" onclick="setMapClickMode('waypoint')">Click: Set Waypoint</button>
+        <button id="modePolygon" onclick="setMapClickMode('polygon')">Click: Draw Coverage Area</button>
+        <button id="modeHome" onclick="setMapClickMode('home')">Click: Set Home</button>
+        <label class="muted">Spacing (m): <input id="spacingInput" type="number" min="1.5" max="30" step="0.5" value="5" /></label>
+        <button onclick="planMission()">Plan Mission</button>
+        <button onclick="resetMission()">Reset Mission</button>
+        <button onclick="clearTrail()">Clear Trail</button>
+      </div>
+      <div id="map"></div>
+    </section>
+
+    <section class="sidebar">
+      <div class="card">
+        <div class="card-title">
+          <span>Power &amp; Propulsion Telemetry</span>
+          <span id="lastUpdate" class="muted">--</span>
+        </div>
+        <div class="grid-2">
+          <div class="metric"><div class="label">Battery Voltage</div><div id="valVoltage" class="val">-- V</div></div>
+          <div class="metric"><div class="label">Current Draw</div><div id="valCurrent" class="val">-- A</div></div>
+          <div class="metric"><div class="label">Power</div><div id="valPower" class="val">-- W</div></div>
+          <div class="metric"><div class="label">Est. Runtime</div><div id="valRuntime" class="val">-- min</div></div>
+          <div class="metric"><div class="label">Speed</div><div id="valSpeed" class="val">-- m/s</div></div>
+          <div class="metric"><div class="label">Heading</div><div id="valHeading" class="val">-- °</div></div>
+          <div class="metric"><div class="label">Ultrasonic Left</div><div id="valDistL" class="val">-- cm</div></div>
+          <div class="metric"><div class="label">Ultrasonic Right</div><div id="valDistR" class="val">-- cm</div></div>
+        </div>
+        <div class="grid-2">
+          <div class="metric"><div class="label">GPS Position</div><div id="valGps" class="val" style="font-size:0.9rem;">--</div></div>
+          <div class="metric"><div class="label">Scoop Actuator</div><div id="valScoop" class="val">IDLE</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Manual D-Pad Control (Direct Motor Drive)</span>
+          <span id="manualCmdLabel" class="muted">STOP</span>
+        </div>
+        <div class="dpad">
+          <div></div>
+          <button onclick="sendManual('FORWARD')">▲ FWD</button>
+          <div></div>
+          <button onclick="sendManual('LEFT')">◄ LEFT</button>
+          <button onclick="sendManual('STOP')">■ STOP</button>
+          <button onclick="sendManual('RIGHT')">RIGHT ►</button>
+          <div></div>
+          <button onclick="sendManual('BACKWARD')">▼ REV</button>
+          <div></div>
+        </div>
+        <div class="muted" style="text-align:center;">Keyboard: W/A/S/D or Arrow Keys, Space = STOP</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>AI Vision &amp; Waste Tally</span>
+          <span id="valAiFps" class="muted">AI: 0.0 FPS | Total: 0</span>
+        </div>
+        <div class="waste-grid" id="wasteGrid"></div>
+        <div id="detectionsText" class="muted">No active detections</div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const map = L.map("map").setView([12.9716, 77.5946], 18);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 21,
+      attribution: "&copy; OpenStreetMap"
+    }).addTo(map);
+
+    const boatMarker = L.circleMarker([12.9716, 77.5946], {
+      radius: 8, color: "#38bdf8", fillColor: "#38bdf8", fillOpacity: 0.9
+    }).addTo(map).bindTooltip("ASV Roboat");
+
+    const homeMarker = L.circleMarker([12.9716, 77.5946], {
+      radius: 7, color: "#22c55e", fillColor: "#22c55e", fillOpacity: 0.8
+    }).addTo(map).bindTooltip("Home");
+
+    const geofencePoly = L.polygon([], { color: "#f59e0b", weight: 2, fillOpacity: 0.06 }).addTo(map);
+    const trailLine = L.polyline([], { color: "#38bdf8", weight: 2.5 }).addTo(map);
+    const missionLine = L.polyline([], { color: "#a855f7", weight: 2, dashArray: "6,6" }).addTo(map);
+    const draftPoly = L.polygon([], { color: "#22c55e", weight: 2, dashArray: "4,4", fillOpacity: 0.08 }).addTo(map);
+    const hotspotLayer = L.layerGroup().addTo(map);
+
+    let mapClickMode = "waypoint";
+    let draftVertices = [];
+
+    function setMapClickMode(mode) {
+      mapClickMode = mode;
+      document.getElementById("modeWaypoint").classList.toggle("active", mode === "waypoint");
+      document.getElementById("modePolygon").classList.toggle("active", mode === "polygon");
+      document.getElementById("modeHome").classList.toggle("active", mode === "home");
+    }
+
+    map.on("click", async (e) => {
+      const lat = Number(e.latlng.lat.toFixed(6));
+      const lon = Number(e.latlng.lng.toFixed(6));
+      if (mapClickMode === "waypoint") {
+        await postCommand({ action: "set_waypoint", lat, lon });
+      } else if (mapClickMode === "home") {
+        await postCommand({ action: "set_home", lat, lon });
+      } else if (mapClickMode === "polygon") {
+        draftVertices.push([lat, lon]);
+        draftPoly.setLatLngs(draftVertices);
+      }
+    });
+
+    async function postCommand(body) {
+      const res = await fetch("/api/commands", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.state) renderState(data.state);
+      }
+    }
+
+    function setMode(mode) { postCommand({ action: "mode", mode }); }
+    function sendManual(direction) { postCommand({ action: "manual_cmd", direction }); }
+    function toggleRth() { postCommand({ action: "rth" }); }
+    function triggerScoop() { postCommand({ action: "scoop" }); }
+    function clearTrail() { postCommand({ action: "clear_trail" }); }
+    function resetMission() {
+      draftVertices = [];
+      draftPoly.setLatLngs([]);
+      postCommand({ action: "reset_mission" });
+    }
+
+    async function planMission() {
+      if (draftVertices.length < 3) {
+        alert("Click at least 3 points on the map in 'Draw Coverage Area' mode first.");
+        return;
+      }
+      const spacing_m = parseFloat(document.getElementById("spacingInput").value) || 5.0;
+      const res = await fetch("/api/mission/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ boundary: draftVertices, spacing_m })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        draftVertices = [];
+        draftPoly.setLatLngs([]);
+        if (data.state) renderState(data.state);
+      }
+    }
+
+    async function simulateStep() {
+      const res = await fetch("/api/simulate", { method: "POST" });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.state) renderState(data.state);
+      }
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT") return;
+      const key = e.key.toLowerCase();
+      if (key === "w" || e.key === "ArrowUp") sendManual("FORWARD");
+      else if (key === "s" || e.key === "ArrowDown") sendManual("BACKWARD");
+      else if (key === "a" || e.key === "ArrowLeft") sendManual("LEFT");
+      else if (key === "d" || e.key === "ArrowRight") sendManual("RIGHT");
+      else if (e.key === " ") { e.preventDefault(); sendManual("STOP"); }
+    });
+
+    function renderState(s) {
+      document.getElementById("fsmBadge").textContent = s.fsm_state;
+      document.getElementById("espBadge").textContent = `ESP32: ${s.esp32_online ? "ONLINE" : "OFFLINE"}`;
+      document.getElementById("espBadge").className = `badge ${s.esp32_online ? "ok" : "err"}`;
+      document.getElementById("phoneBadge").textContent = `PHONE: ${s.phone_online ? "ONLINE" : "OFFLINE"}`;
+      document.getElementById("phoneBadge").className = `badge ${s.phone_online ? "ok" : "err"}`;
+
+      document.getElementById("btnAuto").classList.toggle("active", s.control_mode === "AUTO");
+      document.getElementById("btnManual").classList.toggle("active", s.control_mode === "MANUAL");
+      document.getElementById("manualCmdLabel").textContent = s.manual_cmd || "STOP";
+
+      document.getElementById("valVoltage").textContent = `${Number(s.voltage).toFixed(2)} V`;
+      document.getElementById("valCurrent").textContent = `${Number(s.current).toFixed(2)} A`;
+      document.getElementById("valPower").textContent = `${Number(s.power_w).toFixed(1)} W`;
+      document.getElementById("valRuntime").textContent = `${Number(s.est_runtime_min).toFixed(1)} min`;
+      document.getElementById("valSpeed").textContent = `${Number(s.speed_mps).toFixed(2)} m/s`;
+      document.getElementById("valHeading").textContent = `${Number(s.heading_deg).toFixed(1)} °`;
+      document.getElementById("valDistL").textContent = `${Number(s.dist_left_cm).toFixed(1)} cm`;
+      document.getElementById("valDistR").textContent = `${Number(s.dist_right_cm).toFixed(1)} cm`;
+      document.getElementById("valGps").textContent = `${Number(s.lat).toFixed(6)}, ${Number(s.lon).toFixed(6)}`;
+      document.getElementById("valScoop").textContent = s.scoop_status;
+      document.getElementById("lastUpdate").textContent = s.last_update || "--";
+
+      const alerts = [];
+      if (s.motor_jam_alert) alerts.push("MOTOR JAM DETECTED (>5.0A)");
+      if (s.rth_triggered) alerts.push("RETURN TO HOME ACTIVE");
+      if (s.geofence_breach) alerts.push("GEOFENCE BREACH - STEERING BACK");
+      const alertBar = document.getElementById("alertBar");
+      alertBar.textContent = alerts.join("  |  ");
+      alertBar.classList.toggle("visible", alerts.length > 0);
+
+      const mInfo = s.mission_metrics
+        ? `Mission: ${s.mission_status} (${s.mission_metrics.waypoint_count} WPs, ${s.mission_metrics.path_length_m}m)`
+        : `Mission: ${s.mission_status}`;
+      document.getElementById("missionInfo").textContent = mInfo;
+
+      document.getElementById("valAiFps").textContent = `AI: ${Number(s.ai_fps).toFixed(1)} FPS | Total: ${s.waste_total}`;
+      const wasteGrid = document.getElementById("wasteGrid");
+      wasteGrid.innerHTML = Object.entries(s.waste_counts || {})
+        .map(([k, v]) => `<div class="waste-item"><span>${k}</span><strong>${v}</strong></div>`)
+        .join("");
+      const dets = s.detections || [];
+      document.getElementById("detectionsText").textContent = dets.length
+        ? dets.map((d) => `${d.class} (${Math.round((d.conf || 0) * 100)}%)`).join(", ")
+        : "No active detections";
+
+      boatMarker.setLatLng([s.lat, s.lon]);
+      if (s.home) homeMarker.setLatLng(s.home);
+      if (s.geofence) geofencePoly.setLatLngs(s.geofence);
+      if (s.trail) trailLine.setLatLngs(s.trail);
+      missionLine.setLatLngs(s.waypoints || []);
+
+      hotspotLayer.clearLayers();
+      (s.waste_hotspots || []).slice(-30).forEach((h) => {
+        L.circleMarker([h.lat, h.lon], {
+          radius: 4, color: "#ef4444", fillColor: "#ef4444", fillOpacity: 0.7
+        }).addTo(hotspotLayer);
+      });
+    }
+
+    function connectWs() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws`);
+      const wsBadge = document.getElementById("wsBadge");
+      ws.onopen = () => {
+        wsBadge.textContent = "WS: LIVE";
+        wsBadge.className = "badge ok";
+      };
+      ws.onmessage = (evt) => {
+        try { renderState(JSON.parse(evt.data)); } catch {}
+      };
+      ws.onclose = () => {
+        wsBadge.textContent = "WS: RECONNECTING";
+        wsBadge.className = "badge warn";
+        setTimeout(connectWs, 2000);
+      };
+    }
+
+    fetch("/api/state").then((r) => r.json()).then(renderState).catch(() => {});
+    connectWs();
+  </script>
+</body>
+</html>
